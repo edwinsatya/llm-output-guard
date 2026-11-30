@@ -45,6 +45,33 @@ finding:
 npx llm-output-guard check fixtures/*.txt --preset strictJson --quiet
 ```
 
+To assert your own thresholds rather than a preset's, put them in a JSON file
+and pass it with `--config`. It is applied over `--preset` (`chat` unless you
+name another), and it takes the option names `calibrate` prints beside each
+`suggest` line:
+
+```json
+{ "maxRepetition": 0.409, "maxTailLoop": 0.394, "expectScript": "latin" }
+```
+
+```bash
+npx llm-output-guard check fixtures/*.txt --config guard.json --quiet
+```
+
+The same file can go straight into `withOutputGuard` or `outputGuard`, so the
+numbers CI checks are the numbers production runs. Options that only mean
+something on a live client (`onDegenerate`, `window`, `checkToolArguments` and
+the rest) are accepted and set aside by `check`. Anything else it does not know
+is an error rather than ignored: a misspelt `maxRepitition` would otherwise
+leave the default in force while the file looks tuned. Values are checked by
+the same rules the library applies at setup, and a boolean must be `true` or
+`false`, because `"expectJson": "false"` is a non-empty string and would switch
+JSON checking on.
+
+Under `--trace` the file holds the run options instead (`window`, `minTurns`,
+`minRepeats`, `maxPeriod`, `maxAgentLoop`, `ignoreTools`), and a flag on the
+command line beats the file.
+
 ## Calibrating against your own traffic
 
 The shipped presets are tuned on the fixture corpus, which is not your traffic.

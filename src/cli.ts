@@ -17,7 +17,17 @@ import pkg from '../package.json' with { type: 'json' };
 import { calibrate, type ScoreSample } from './calibrate.js';
 import { checkOutput } from './check.js';
 import { checkTrace } from './agent.js';
-import { AGENT_RULES, expectedOf } from './internal/option-rules.js';
+import {
+  ADAPTER_RULES,
+  AGENT_RULES,
+  assertOptions,
+  CHECK_RULES,
+  expectedOf,
+  SETUP_RULES,
+  STREAM_RULES,
+  type Rule,
+  type Rules,
+} from './internal/option-rules.js';
 import type { AgentCheckOptions, AgentTurn } from './agent-types.js';
 import { toTurn as fromOpenAI } from './openai.js';
 import { toTurn as fromAnthropic } from './anthropic.js';
@@ -438,6 +448,106 @@ interface CheckedItem {
   verdict: Verdict;
 }
 
+/* ------------------------------------------------------------------------- *
+ * check --config
+ * ------------------------------------------------------------------------- */
+
+/**
+ * What a `--config` file may set for responses: every `CheckOptions` key a
+ * JSON file can hold. `schema` is a validator and cannot be written as JSON,
+ * and `finishReason` belongs to a response rather than to a contract.
+ */
+const RESPONSE_KEYS = [
+  'minLength', 'maxRepetition', 'maxTailLoop', 'maxCharTailLoop', 'nonSpacedCutoff',
+  'maxCompressibility', 'maxTruncation', 'expectJson', 'allowJsonFence', 'requiredKeys',
+  'expectScript', 'maxScriptMismatch', 'prompt', 'maxPromptEcho', 'expectLang',
+  'maxLangMismatch', 'ngram', 'redundancyScope',
+];
+
+/**
+ * Options that only mean something on a live client. Accepted, checked, and
+ * then set aside, so that one file can be handed to `withOutputGuard` in the
+ * service and to `check --config` in CI -- which is the point of having a file:
+ * the thresholds CI asserts are the ones production runs.
+ */
+const CLIENT_KEYS = [
+  'onDegenerate', 'checkToolArguments', 'checkPromptEcho',
+  'checkEvery', 'warmup', 'window', 'earlyDocumentChecks',
+];
+
+/** What a `--config` file may set under `--trace`. */
+const TRACE_KEYS = ['window', 'minTurns', 'minRepeats', 'maxPeriod', 'maxAgentLoop', 'ignoreTools'];
+
+/**
+ * The library takes any truthy value for a switch, which is harmless in code
+ * and wrong in a file someone edits by hand: `"expectJson": "false"` is a
+ * non-empty string, so it would turn JSON checking *on*.
+ */
+const BOOLEAN: Rule = [(v) => typeof v === 'boolean', 'true or false'];
+const CONFIG_RULES: Rules = {
+  expectJson: BOOLEAN,
+  allowJsonFence: BOOLEAN,
+  checkToolArguments: BOOLEAN,
+  checkPromptEcho: BOOLEAN,
+  earlyDocumentChecks: BOOLEAN,
+};
+
+/**
+ * Read and check a `--config` file, or say what is wrong with it.
+ *
+ * Stricter than the library on one point, deliberately: a key it does not know
+ * is an error here, where the library ignores it. Ignoring is right for code
+ * that spreads a preset beside its own settings, and wrong for a file -- a
+ * misspelt `maxRepitition` would otherwise leave the threshold at its default
+ * while the file looks tuned, which is the silent failure this package exists
+ * to catch.
+ */
+function loadConfig(file: string | undefined, asTrace: boolean): Record<string, unknown> | string {
+  if (!file || file.startsWith('--')) return '--config expects a path to a JSON file';
+
+  let raw: string;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (error) {
+    return `Could not read --config ${file}: ${(error as Error).message}`;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    return `--config ${file} is not valid JSON: ${(error as Error).message}`;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return `--config ${file} must hold a JSON object of options`;
+  }
+
+  const config = parsed as Record<string, unknown>;
+  if (!asTrace && Object.hasOwn(config, 'schema')) {
+    return (
+      `${file}: schema cannot come from a JSON file -- it is a validator, not a value. ` +
+      'Use requiredKeys, or call checkOutput with the schema in code.'
+    );
+  }
+
+  const keys = asTrace ? TRACE_KEYS : [...RESPONSE_KEYS, ...CLIENT_KEYS];
+  const unknown = Object.keys(config).filter((key) => !keys.includes(key));
+  if (unknown.length > 0) {
+    return (
+      `Unknown option${unknown.length > 1 ? 's' : ''} in ${file}: ${unknown.join(', ')}. ` +
+      `${asTrace ? 'Under --trace a config sets' : 'A config sets'}: ` +
+      `${(asTrace ? TRACE_KEYS : RESPONSE_KEYS).join(', ')}.`
+    );
+  }
+
+  try {
+    if (asTrace) assertOptions(config, AGENT_RULES);
+    else assertOptions(config, CONFIG_RULES, CHECK_RULES, SETUP_RULES, STREAM_RULES, ADAPTER_RULES);
+  } catch (error) {
+    return `${file}: ${(error as Error).message.replace(/^llm-output-guard: /, '')}`;
+  }
+  return config;
+}
+
 /** One line of human-readable output per response. */
 function describe(item: CheckedItem): string {
   const { label, verdict } = item;
@@ -483,6 +593,29 @@ function runCheck(args: string[]): Promise<number> | number {
     presetName = name;
   }
 
+  /*
+   * Your own thresholds, from a file, applied over the preset -- so
+   * `--preset strictJson --config tuned.json` is strictJson with your numbers
+   * where you have them. Under `--trace` the file holds the run options
+   * instead, and a flag given on the command line beats the file.
+   */
+  let config: Record<string, unknown> = {};
+  let configName: string | undefined;
+  const configAt = args.indexOf('--config');
+  if (configAt !== -1) {
+    configName = args[configAt + 1];
+    const loaded = loadConfig(configName, asTrace);
+    if (typeof loaded === 'string') {
+      process.stderr.write(`${loaded}\n`);
+      return 2;
+    }
+    config = loaded;
+  }
+  const options: CheckOptions = {
+    ...preset,
+    ...Object.fromEntries(Object.entries(config).filter(([key]) => !CLIENT_KEYS.includes(key))),
+  };
+
   /**
    * The run-scoring knobs.
    *
@@ -493,13 +626,14 @@ function runCheck(args: string[]): Promise<number> | number {
    * flagged, and the sample you derived a threshold from was poisoned by
    * exactly the false positives the option exists to remove.
    */
-  const traceOptions: AgentCheckOptions = {};
+  const traceOptions: AgentCheckOptions = asTrace ? { ...config } : {};
   const numeric: Array<[string, 'window' | 'minTurns' | 'maxAgentLoop']> = [
     ['--window', 'window'],
     ['--min-turns', 'minTurns'],
     ['--max-agent-loop', 'maxAgentLoop'],
   ];
-  const VALUED = new Set(['--preset', '--ignore-tools', ...numeric.map(([flag]) => flag)]);
+  const TRACE_ONLY = ['--ignore-tools', ...numeric.map(([flag]) => flag)];
+  const VALUED = new Set(['--preset', '--config', ...TRACE_ONLY]);
   const KNOWN = new Set(['--json', '--jsonl', '--trace', '--quiet', ...VALUED]);
 
   const unknown = unknownOption(args, KNOWN, VALUED);
@@ -544,7 +678,7 @@ function runCheck(args: string[]): Promise<number> | number {
     traceOptions.ignoreTools = names;
   }
 
-  const usedTraceFlag = [...VALUED].find((f) => f !== '--preset' && args.includes(f));
+  const usedTraceFlag = TRACE_ONLY.find((f) => args.includes(f));
   if (!asTrace && usedTraceFlag) {
     process.stderr.write(`${usedTraceFlag} only applies with --trace\n`);
     return 2;
@@ -655,7 +789,7 @@ function runCheck(args: string[]): Promise<number> | number {
         }))
       : items.map(({ label, text }) => ({
           label,
-          verdict: checkOutput(text, preset),
+          verdict: checkOutput(text, options),
         }));
 
     if (asJson) {
@@ -667,7 +801,8 @@ function runCheck(args: string[]): Promise<number> | number {
       const failed = checked.filter((c) => !c.verdict.ok).length;
       process.stdout.write(
         `\n  ${checked.length} ${asTrace ? 'run(s)' : 'checked'}` +
-          (asTrace ? '' : ` under presets.${presetName}`) + `, ` +
+          (asTrace ? '' : ` under presets.${presetName}`) +
+          (configName ? ` + ${configName}` : '') + `, ` +
           `${failed} degenerate` +
           (unrecognised > 0 ? `, ${unrecognised} line(s) unrecognised` : '') +
           '\n',
@@ -694,6 +829,7 @@ llm-output-guard check — score responses you already have
 
 Options
   --preset <name>  chat | strictJson | longForm | lenient (default chat)
+  --config <file>  options from a JSON file, applied over the preset
   --jsonl          read input as JSONL, one logged response per line
   --trace          read input as agent runs, one run per line
   --json           emit a verdict per response as JSONL, for calibrate
@@ -705,9 +841,23 @@ With --trace, scoring the run instead of the response:
   --max-agent-loop <n>   cycle-coverage threshold (default 0.4)
   --window <n>           trailing turns inspected (default 12)
   --min-turns <n>        turns required before judging at all (default 4)
+  --config <file>        any of the above, and minRepeats and maxPeriod, from
+                         a JSON file; a flag on the command line beats it
 
 Exit code is the point in CI: 0 when everything passed, 1 when anything was
 judged degenerate, 2 when the input could not be read or an option is wrong.
+
+A config file holds the options you pass in code, so the file your service
+hands to withOutputGuard is the one CI checks against:
+
+  {"maxRepetition": 0.42, "maxTailLoop": 0.39, "expectScript": "latin"}
+
+  npx llm-output-guard check logs/*.txt --config guard.json --quiet
+
+A key the command does not know is an error, not ignored, so a misspelt
+threshold cannot leave the default in place while the file looks tuned.
+Live-client options (onDegenerate, window, checkToolArguments, ...) are
+accepted and set aside.
 
 Under --jsonl the response text is dug out of each line, liberally. A bare
 string, an obvious field, or a raw provider envelope all work:

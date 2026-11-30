@@ -265,7 +265,13 @@ npx llm-output-guard check runs.jsonl --trace --json | npx llm-output-guard cali
 ```
 
 `check` also works as a CI assertion — it exits 1 when anything is degenerate,
-2 when the input cannot be read or an option is wrong.
+2 when the input cannot be read or an option is wrong. Keep the thresholds you
+settle on in a JSON file, the same one your service spreads into
+`withOutputGuard`, and CI asserts the numbers production runs:
+
+```bash
+npx llm-output-guard check fixtures/*.txt --config guard.json --quiet
+```
 
 The report tells you when your sample is too small to support the rate you asked
 for, and distinguishes real separation in your data from a false-positive budget —
