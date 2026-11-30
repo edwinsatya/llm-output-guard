@@ -170,8 +170,24 @@ const MESSAGES: Surface = {
  * `messages.batches` is absent too, and less interestingly: a batch is retrieved
  * later as a file of results rather than returned from `create`, so there is no
  * response here to inspect. Check those with `checkOutput` when you read them.
+ *
+ * **`parse` and `beta.messages` are listed explicitly, because guarding
+ * `messages.create` does not reach them.** `parse` calls `this.create`, and
+ * `this` is the unwrapped resource -- every method off the guarded path is
+ * bound to the real object, which is what keeps the rest of the client
+ * untouched -- so until 1.13.0 `parse` returned a loop as a healthy answer.
+ * `beta.messages` is a separate resource with its own `create`, and was never
+ * guarded at all. Both resolve to a message of the same shape, so `MESSAGES`
+ * reads them; the inner `create` does not pass through the guard, so each call
+ * is checked once. A path an older SDK lacks resolves to `undefined`, as it
+ * would unwrapped.
  */
-const GUARDED: readonly GuardedPath[] = [{ path: ['messages', 'create'], surface: MESSAGES }];
+const GUARDED: readonly GuardedPath[] = [
+  { path: ['messages', 'create'], surface: MESSAGES },
+  { path: ['messages', 'parse'], surface: MESSAGES },
+  { path: ['beta', 'messages', 'create'], surface: MESSAGES },
+  { path: ['beta', 'messages', 'parse'], surface: MESSAGES },
+];
 
 /**
  * Wraps an Anthropic client so every message is checked.

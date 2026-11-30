@@ -308,9 +308,24 @@ const RESPONSES_EVENTS: EventReader = {
   },
 };
 
+/*
+ * **The `parse()` helpers are listed separately, because guarding `create` does
+ * not reach them.** `chat.completions.parse` and `responses.parse` call
+ * `this._client.chat.completions.create` -- the SDK's own reference to the
+ * *unwrapped* client -- so until 1.13.0 a guarded client's `parse` returned a
+ * loop as a healthy answer, on the method structured output is usually written
+ * with. Each resolves to the same shape as its `create` plus a `parsed` field,
+ * so the same surface reads it, and the inner `create` never passes through
+ * the guard, so it is checked once. `beta.chat.completions.parse` is the v4
+ * spelling; on a major without it the path resolves to `undefined`, as it would
+ * unwrapped.
+ */
 const GUARDED: readonly GuardedPath[] = [
   { path: ['chat', 'completions', 'create'], surface: CHAT_COMPLETIONS },
+  { path: ['chat', 'completions', 'parse'], surface: CHAT_COMPLETIONS },
+  { path: ['beta', 'chat', 'completions', 'parse'], surface: CHAT_COMPLETIONS },
   { path: ['responses', 'create'], surface: RESPONSES },
+  { path: ['responses', 'parse'], surface: RESPONSES },
   { path: ['responses', 'stream'], surface: RESPONSES, eventStream: RESPONSES_EVENTS },
 ];
 

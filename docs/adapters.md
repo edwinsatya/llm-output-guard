@@ -58,7 +58,7 @@ call `checkOutput` on the result yourself.
 ### OpenAI SDK — and anything speaking its protocol
 
 One wrap, and both APIs are guarded — `chat.completions.create` and
-`responses.create`, streaming and not:
+`responses.create`, streaming and not, and the `parse()` helper beside each:
 
 ```ts
 import OpenAI from 'openai';
@@ -72,7 +72,20 @@ const client = withOutputGuard(new OpenAI(), {
 
 await client.chat.completions.create({ model, messages });   // guarded
 await client.responses.create({ model, input });             // guarded
+await client.chat.completions.parse({ model, messages, response_format }); // guarded
+await client.responses.parse({ model, input, text });        // guarded
 ```
+
+`parse()` is listed on its own because guarding `create` does not reach it: the
+SDK implements it by calling `create` on its own reference to the unwrapped
+client. Before 1.13.0 a guarded client's `parse()` returned a loop as a healthy
+answer. It is checked once per call, like `create`.
+
+> **`chat.completions.stream()` and `runTools()` are not guarded.** Both return
+> a runner, an event emitter read through `.on()` and `finalChatCompletion()`
+> as well as iteration, built on the unwrapped client. Use
+> `create({ stream: true })`, which is guarded, or run `checkOutput` on
+> `await runner.finalContent()` yourself.
 
 ### `throw` stops a bad answer. `abort` saves tokens.
 
@@ -211,7 +224,13 @@ const client = withOutputGuard(new Anthropic(), {
 
 await client.messages.create({ model, max_tokens, messages });               // guarded
 await client.messages.create({ model, max_tokens, messages, stream: true }); // guarded
+await client.messages.parse({ model, max_tokens, messages });                // guarded
+await client.beta.messages.create({ model, max_tokens, messages });          // guarded
 ```
+
+`messages.parse()` and everything under `beta.messages` (`create` and `parse`)
+are guarded explicitly. Neither went through the guarded `messages.create`
+before 1.13.0, so both returned a loop as a healthy answer.
 
 Two things are specific to this API:
 
