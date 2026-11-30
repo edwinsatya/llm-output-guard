@@ -70,6 +70,12 @@ export interface Verdict {
  *
  * A key set to `undefined` is the same as a key left out: it gets the default.
  * Thresholds that accept `null` are disabled by `null`, and only by `null`.
+ *
+ * Thresholds and shares are numbers from 0 to 1, because that is what every
+ * score is. A value outside an option's range -- `maxRepetition: 40`, a `NaN`
+ * from a config value that did not parse, `ngram: 0` -- throws a `TypeError`
+ * when a guard is built with it, and is ignored by `checkOutput`, which never
+ * throws, in favour of the default.
  */
 export interface CheckOptions {
   /** Minimum acceptable length in characters. Set 0 to disable. Default 1. */

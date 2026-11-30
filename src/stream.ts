@@ -1,5 +1,12 @@
 import type { CheckOptions, Verdict } from './types.js';
 import { checkOutput } from './check.js';
+import {
+  assertOptions,
+  CHECK_RULES,
+  GUARD_STREAM_RULES,
+  SETUP_RULES,
+  STREAM_RULES,
+} from './internal/option-rules.js';
 
 /**
  * Detectors that mean nothing until the response is complete.
@@ -278,8 +285,14 @@ export interface StreamGuard {
  *
  * This never aborts anything itself -- it holds no controller and knows
  * nothing about your provider. It tells you; you decide.
+ *
+ * Throws a `TypeError` here, once, for an option out of range --
+ * `maxRepetition: 40`, `window: 0`, a `NaN` from a config value that did not
+ * parse -- because each of those builds a guard that never fires, or fires on
+ * everything, and says nothing about it. Nothing after setup throws.
  */
 export function createStreamGuard(options: StreamGuardOptions = {}): StreamGuard {
+  assertOptions(options, CHECK_RULES, SETUP_RULES, STREAM_RULES);
   const {
     checkEvery = 400,
     warmup = 240,
@@ -403,27 +416,40 @@ export interface GuardStreamOptions extends StreamGuardOptions {
  *
  * Yields the source's chunks unchanged until then, so it drops into an
  * existing loop without touching what you do with the text.
+ *
+ * Options are checked when this is called, not when iteration starts, so a bad
+ * one throws where the stream was set up -- including `onDegenerate: 'abort'`,
+ * which is the adapters' spelling and not a function, and used to surface as a
+ * `TypeError` at the first loop it should have reported.
  */
-export async function* guardStream(
+export function guardStream(
   source: AsyncIterable<string>,
   options: GuardStreamOptions = {},
 ): AsyncGenerator<string, void, undefined> {
-  const { onDegenerate, onEnd, stopOnDegenerate = true, ...guardOptions } = options;
+  // Every set at once, so one message names every bad option -- the guard's
+  // as well as the two callbacks -- rather than one set's worth at a time.
+  assertOptions(options, GUARD_STREAM_RULES, CHECK_RULES, SETUP_RULES, STREAM_RULES);
+  const { onDegenerate, onEnd, stopOnDegenerate = true, ...guardOptions } = options ?? {};
+  // Built here rather than inside the generator, whose body does not run until
+  // the first `next()`.
   const guard = createStreamGuard(guardOptions);
-  let degenerate = false;
 
-  for await (const chunk of source) {
-    yield chunk;
+  return (async function* () {
+    let degenerate = false;
 
-    const verdict = guard.push(chunk);
-    if (!verdict || verdict.ok || degenerate) continue;
+    for await (const chunk of source) {
+      yield chunk;
 
-    // Once, not on every subsequent check -- a loop keeps failing by
-    // definition, and an abort handler called forty times is a bug report.
-    degenerate = true;
-    onDegenerate?.(verdict);
-    if (stopOnDegenerate) return;
-  }
+      const verdict = guard.push(chunk);
+      if (!verdict || verdict.ok || degenerate) continue;
 
-  if (!degenerate) onEnd?.(guard.end());
+      // Once, not on every subsequent check -- a loop keeps failing by
+      // definition, and an abort handler called forty times is a bug report.
+      degenerate = true;
+      onDegenerate?.(verdict);
+      if (stopOnDegenerate) return;
+    }
+
+    if (!degenerate) onEnd?.(guard.end());
+  })();
 }

@@ -13,6 +13,13 @@ import type { StreamGuardOptions } from './stream.js';
 import type { AdapterGuardOptions, DegenerateAction } from './internal/adapter-options.js';
 import { checkOutput, DegenerateOutputError } from './check.js';
 import { createStreamGuard } from './stream.js';
+import {
+  ADAPTER_RULES,
+  assertOptions,
+  CHECK_RULES,
+  SETUP_RULES,
+  STREAM_RULES,
+} from './internal/option-rules.js';
 import { checkPreamble } from './internal/tool-calls.js';
 import { checkArguments, mergeVerdicts } from './internal/tool-arguments.js';
 import { promptFromMessages } from './internal/prompt-text.js';
@@ -102,6 +109,9 @@ export interface OutputGuardOptions extends StreamGuardOptions, AdapterGuardOpti
  * than letting the model run to `max_tokens` on your budget.
  */
 export function outputGuard(options: OutputGuardOptions = {}) {
+  // Once, when the middleware is built: a bad value throws here rather than on
+  // a request. See `internal/option-rules.ts`.
+  assertOptions(options, CHECK_RULES, SETUP_RULES, STREAM_RULES, ADAPTER_RULES);
   const {
     onDegenerate = 'throw',
     onVerdict,

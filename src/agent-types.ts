@@ -42,6 +42,11 @@ export interface AgentTurn {
   toolCalls?: readonly AgentToolCall[] | null;
 }
 
+/**
+ * How `AGENT_LOOP` reads a run. Counts are whole numbers and `maxAgentLoop` is
+ * from 0 to 1; a value outside that throws a `TypeError` from
+ * `createAgentGuard`, and is ignored by `checkTrace` in favour of the default.
+ */
 export interface AgentCheckOptions {
   /**
    * How many trailing turns to inspect. Default 12.

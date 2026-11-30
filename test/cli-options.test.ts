@@ -72,7 +72,7 @@ describe('an unknown option is refused, not ignored', () => {
   it('still lets a valued option take a value that starts with a dash', async () => {
     const { code, stderr } = await cli(['check', '--trace', '--window', '-1'], '[]\n');
     expect(code).toBe(2);
-    expect(stderr).toContain('--window expects a number');
+    expect(stderr).toContain('--window expects a whole number, 1 or more, got: -1');
   }, 30_000);
 
   it('accepts every documented option', async () => {

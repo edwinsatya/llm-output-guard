@@ -26,6 +26,7 @@ import type { AgentCheckOptions, AgentTurn } from './agent-types.js';
 import { agentLoopDetail, AGENT_LOOP_DEFAULTS } from './detectors/agent-loop.js';
 import { fingerprintTurn } from './internal/turn-fingerprint.js';
 import { DegenerateOutputError } from './check.js';
+import { AGENT_RULES, assertOptions, usable } from './internal/option-rules.js';
 
 export type { AgentCheckOptions, AgentToolCall, AgentTurn } from './agent-types.js';
 export type { AgentLoopResult } from './detectors/agent-loop.js';
@@ -46,13 +47,15 @@ const MAX_AGENT_LOOP = 0.4;
  * Never throws. A trace that is not an array, or holds entries that are not
  * turns, produces a passing verdict rather than an exception: this sits in an
  * agent loop, and a guard that can crash the loop it guards is worse than the
- * failure it was added to catch.
+ * failure it was added to catch. An option out of range is ignored for the same
+ * reason, and the default applies; {@link createAgentGuard} rejects it instead.
  */
 export function checkTrace(
   turns: readonly AgentTurn[],
   options: AgentCheckOptions = {},
 ): Verdict {
-  const threshold = options.maxAgentLoop === undefined ? MAX_AGENT_LOOP : options.maxAgentLoop;
+  const { maxAgentLoop } = usable(options, AGENT_RULES);
+  const threshold = maxAgentLoop === undefined ? MAX_AGENT_LOOP : maxAgentLoop;
   const reasons: Reason[] = [];
   const scores: Partial<Record<ReasonCode, number>> = {};
 
@@ -122,10 +125,15 @@ export interface AgentGuard {
  * window can reach. That bound is deliberate rather than an optimisation:
  * retaining raw turns instead would let a run of empty ones push real turns out
  * of the window, shrinking the sample on exactly the traces that need it most.
+ *
+ * Throws a `TypeError` here, once, for an option out of range -- `window: 0`,
+ * `minRepeats: 1`, `maxAgentLoop: 40` -- rather than guarding a run with a
+ * detector that cannot fire, or one that fires on every turn.
  */
 export function createAgentGuard(options: AgentCheckOptions = {}): AgentGuard {
-  const window = Math.max(1, options.window ?? AGENT_LOOP_DEFAULTS.window);
-  const ignore = new Set(options.ignoreTools ?? []);
+  assertOptions(options, AGENT_RULES);
+  const window = options?.window ?? AGENT_LOOP_DEFAULTS.window;
+  const ignore = new Set(options?.ignoreTools ?? []);
   let retained: AgentTurn[] = [];
 
   return {

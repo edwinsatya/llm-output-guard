@@ -30,7 +30,7 @@
 import type { AgentCheckOptions, AgentTurn } from '../agent-types.js';
 import { periodicDetail } from '../internal/periodicity.js';
 import { fingerprintTurn } from '../internal/turn-fingerprint.js';
-import { definedOnly } from '../internal/defined-only.js';
+import { AGENT_RULES, usable } from '../internal/option-rules.js';
 
 export interface AgentLoopResult {
   /** Share of the inspected window covered by the repeating block, 0..1. */
@@ -75,11 +75,11 @@ export function agentLoopDetail(
   turns: readonly AgentTurn[],
   options: AgentCheckOptions = {},
 ): AgentLoopResult {
-  const { window, minTurns, minRepeats, maxPeriod } = {
+  const { window, minTurns, minRepeats, maxPeriod, ignoreTools } = {
     ...AGENT_LOOP_DEFAULTS,
-    ...definedOnly(options),
+    ...usable(options, AGENT_RULES),
   };
-  const ignore = new Set(options.ignoreTools ?? []);
+  const ignore = new Set(ignoreTools ?? []);
 
   const none: AgentLoopResult = { score: 0, period: 0, repeats: 0, measured: 0, cycle: [] };
   if (!Array.isArray(turns)) return none;
@@ -100,8 +100,7 @@ export function agentLoopDetail(
     labels.push(labelTurn(turn, ignore));
   }
 
-  const size = Math.max(1, window);
-  const tail = fingerprints.slice(-size);
+  const tail = fingerprints.slice(-window);
   if (tail.length < minTurns) return { ...none, measured: tail.length };
 
   const detail = periodicDetail(tail, { maxPeriod, minRepeats, minSample: minTurns });

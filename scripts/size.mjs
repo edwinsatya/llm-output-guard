@@ -33,12 +33,12 @@ const root = fileURLToPath(new URL('..', import.meta.url));
  * here has to move, the README sentence moves with it.
  */
 const BUDGET = {
-  'index': 7200,
-  'openai': 7800,
-  'anthropic': 7500,
-  'google': 7800,
-  'ai-sdk': 7000,
-  'agent': 2800,
+  'index': 7900,
+  'openai': 8500,
+  'anthropic': 8200,
+  'google': 8500,
+  'ai-sdk': 7700,
+  'agent': 3200,
 };
 
 const results = [];

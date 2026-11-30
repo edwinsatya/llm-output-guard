@@ -17,6 +17,7 @@ import pkg from '../package.json' with { type: 'json' };
 import { calibrate, type ScoreSample } from './calibrate.js';
 import { checkOutput } from './check.js';
 import { checkTrace } from './agent.js';
+import { AGENT_RULES, expectedOf } from './internal/option-rules.js';
 import type { AgentCheckOptions, AgentTurn } from './agent-types.js';
 import { toTurn as fromOpenAI } from './openai.js';
 import { toTurn as fromAnthropic } from './anthropic.js';
@@ -510,9 +511,21 @@ function runCheck(args: string[]): Promise<number> | number {
   for (const [flag, key] of numeric) {
     const at = args.indexOf(flag);
     if (at === -1) continue;
-    const value = Number(args[at + 1]);
-    if (!Number.isFinite(value) || value < 0) {
-      process.stderr.write(`${flag} expects a number, got: ${args[at + 1] ?? '(nothing)'}\n`);
+    const raw = args[at + 1];
+    // `Number('')` is 0, which is a valid count and the wrong reading of nothing.
+    const value = raw?.trim() ? Number(raw) : NaN;
+    /*
+     * The library's own rules, so the CLI cannot accept a value `checkTrace`
+     * would then quietly replace with its default -- `--window 0` scoring
+     * twelve turns, or `--max-agent-loop 2` scoring at 0.4. `null` disables
+     * the detector in the library and has no spelling here, so it is not
+     * offered.
+     */
+    const rule = AGENT_RULES[key];
+    if (!rule[0](value)) {
+      process.stderr.write(
+        `${flag} expects ${expectedOf(rule).replace(', or null', '')}, got: ${raw ?? '(nothing)'}\n`,
+      );
       return 2;
     }
     traceOptions[key] = value;

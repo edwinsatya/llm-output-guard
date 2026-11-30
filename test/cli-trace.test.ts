@@ -166,7 +166,18 @@ describe('check --trace: scoring options', () => {
   it('refuses a non-numeric knob rather than defaulting silently', async () => {
     const { code, stderr } = await cli(['check', '--trace', '--window', 'abc'], POLLING + '\n');
     expect(code).toBe(2);
-    expect(stderr).toContain('expects a number');
+    expect(stderr).toContain('--window expects a whole number, 1 or more, got: abc');
+  });
+
+  it.each([
+    ['--window', '0', '--window expects a whole number, 1 or more, got: 0'],
+    ['--min-turns', '2.5', '--min-turns expects a whole number, 0 or more, got: 2.5'],
+    ['--max-agent-loop', '2', '--max-agent-loop expects a number from 0 to 1, got: 2'],
+    ['--max-agent-loop', '', '--max-agent-loop expects a number from 0 to 1, got: '],
+  ])('refuses %s %j, which the library would ignore in favour of its default', async (flag, value, message) => {
+    const { code, stderr } = await cli(['check', '--trace', flag, value], POLLING + '\n');
+    expect(code).toBe(2);
+    expect(stderr).toContain(message);
   });
 
   /* The flag values must not be mistaken for input files. */

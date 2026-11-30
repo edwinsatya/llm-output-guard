@@ -9,7 +9,7 @@ import { scriptMismatchScore } from './detectors/script.js';
 import { promptEchoDetail } from './detectors/prompt-echo.js';
 import { excerpt } from './internal/tokenize.js';
 import { redundancySpans } from './internal/json-scope.js';
-import { definedOnly } from './internal/defined-only.js';
+import { CHECK_RULES, usable } from './internal/option-rules.js';
 
 const DEFAULTS: Required<
   Pick<CheckOptions,
@@ -45,15 +45,18 @@ const DEFAULTS: Required<
  * rather than whichever check happened to be ordered first.
  *
  * Never throws. A `null`, `undefined`, or otherwise non-string input is a
- * verdict (`EMPTY`), not an exception -- see the guard below for why.
+ * verdict (`EMPTY`), not an exception -- see the guard below for why. An option
+ * outside its range (`maxRepetition: 40`, `NaN`, `ngram: 0`) is not one either:
+ * it is ignored and the default applies. The guards built on this throw a
+ * `TypeError` for the same values at setup, where a typo should be loud.
  */
 export function checkOutput(
   text: string | null | undefined,
   options: CheckOptions = {},
 ): Verdict {
-  // An option set to `undefined` keeps its default rather than erasing it --
-  // see `internal/defined-only.ts` for the detectors that used to switch off.
-  const opts = { ...DEFAULTS, ...definedOnly(options) };
+  // An option that is `undefined` or out of range keeps its default rather than
+  // replacing it -- see `internal/option-rules.ts` for what each one accepts.
+  const opts = { ...DEFAULTS, ...usable(options, CHECK_RULES) };
   const reasons: Reason[] = [];
   const scores: Partial<Record<ReasonCode, number>> = {};
   const modes: Partial<Record<ReasonCode, TokenMode>> = {};

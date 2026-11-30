@@ -28,6 +28,7 @@ import type { EventReader, EventStreamLike } from './event-stream-guard.js';
 import { guardEventStream } from './event-stream-guard.js';
 import { checkOutput, DegenerateOutputError } from '../check.js';
 import { createStreamGuard } from '../stream.js';
+import { ADAPTER_RULES, CHECK_RULES, SETUP_RULES, STREAM_RULES, assertOptions } from './option-rules.js';
 import { checkPreamble } from './tool-calls.js';
 import { checkArguments, mergeVerdicts } from './tool-arguments.js';
 
@@ -128,6 +129,9 @@ export function guardClient<T extends object>(
   paths: readonly GuardedPath[],
   options: ProxyGuardOptions = {},
 ): T {
+  // Once, when the client is wrapped: see `option-rules.ts` for why setup
+  // throws on a bad value and every call after it does not.
+  assertOptions(options, CHECK_RULES, SETUP_RULES, STREAM_RULES, ADAPTER_RULES);
   const {
     onDegenerate = 'throw',
     onVerdict,

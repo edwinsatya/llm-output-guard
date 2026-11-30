@@ -32,7 +32,7 @@ Your retry layer watches for `429`, `5xx` and timeouts. It cannot see a model th
 looped until `max_tokens`, returned `{}`, stopped mid-sentence, or answered in the
 wrong language — because all of those arrive as a **successful request**.
 
-This produces the signal that layer is missing. Zero dependencies, ~6 KB min+gzip,
+This produces the signal that layer is missing. Zero dependencies, ~7 KB min+gzip,
 synchronous, no network.
 
 ```bash
@@ -280,6 +280,7 @@ because only one of those is evidence.
 - **Pure and synchronous.** No network, no clock, no randomness — safe on a hot path, trivial to test.
 - **Scores, not booleans.** Detectors report 0–1 and leave the threshold decision to you.
 - **Abstains rather than guesses.** Samples too short to judge score 0.
+- **Loud at setup, silent per call.** A guard built with an option out of range — `maxRepetition: 40`, a `NaN` from config, `ngram: 0`, `onDegenerate: 'warn'` — throws a `TypeError` naming every bad key, because each of those builds a guard that never fires or fires on everything. `checkOutput` and `checkTrace` never throw: they ignore the bad value and use the default.
 - **Hand-rolled LZ77** rather than `node:zlib`, so the package stays runtime-agnostic.
 - **Sub-millisecond**, 0.383 ms at 500 B and 1.014 ms at 32 KB, with one detector accounting for most of it. A 12-turn agent run costs 0.075 ms. `npm run bench` reproduces both — **[docs/performance.md](docs/performance.md)**
 - **Chinese, Japanese and Thai** are handled where they differ: `TAIL_LOOP` switches to character mode, `REPETITION` is blind and says so — **[docs/script-coverage.md](docs/script-coverage.md)**
@@ -308,6 +309,7 @@ interesting case, so it gets a rule of its own:
 | Lowering a default threshold, or changing a preset's numbers | **major** |
 | Adding a new detector that runs by default | **major** |
 | Adding a new *option*, defaulted so nothing changes | minor |
+| Rejecting, or ignoring, a value outside an option's documented range | minor |
 | Adding a new detector that is opt-in | minor |
 | Adding a member to an exported union (`ReasonCode`) | minor |
 | Making an existing detector strictly more accurate on its own axis | minor |
