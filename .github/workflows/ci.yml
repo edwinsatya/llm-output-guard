@@ -14,7 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: [18, 20, 22]
+        # Every major `engines` admits that still ships, plus the current LTS.
+        # 18 and 20 are past end of life but stay until a major raises the
+        # floor: dropping them from CI first would let a break ship under a
+        # range that still promises them.
+        node: [18, 20, 22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,9 +30,23 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  coverage:
+    # `vitest.config.ts` sets coverage thresholds, and nothing ran them: the
+    # provider was not installed and no job passed `--coverage`.
+    # A threshold nobody enforces is a number in prose, which is exactly what
+    # the size-budget job exists to stop. One Node version is enough; the
+    # code paths do not differ by runtime.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run test:coverage
+
   peer-ranges:
-    # Both adapter subpaths are structurally typed rather than importing from
-    # their peer, which is what keeps the peers optional -- and what lets a
+    # Every adapter subpath is structurally typed rather than importing from
+    # its peer, which is what keeps the peers optional -- and what lets a
     # declared range drift away from the one that works without anything
     # failing. This installs the packed tarball next to each version and both
     # typechecks and runs it. See scripts/check-peers.mjs.
@@ -51,6 +69,16 @@ jobs:
           - { peer: openai, version: '5.23.2' }
           - { peer: openai, version: '6.49.0' }
           - { peer: openai, version: '7.4.0' }
+          # These two were verified by hand and never in CI, though
+          # check-peers.mjs has carried their probes all along. The versions
+          # are the ones docs/adapters.md says were verified.
+          - { peer: '@anthropic-ai/sdk', version: '0.60.0' }
+          - { peer: '@anthropic-ai/sdk', version: '0.90.0' }
+          - { peer: '@anthropic-ai/sdk', version: '0.117.1' }
+          - { peer: '@google/genai', version: '1.0.0' }
+          - { peer: '@google/genai', version: '1.9.0' }
+          - { peer: '@google/genai', version: '2.0.0' }
+          - { peer: '@google/genai', version: '2.19.0' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -78,6 +106,10 @@ jobs:
           - { peer: openai, version: '5' }
           - { peer: openai, version: '6' }
           - { peer: openai, version: '7' }
+          # `0` is the newest 0.x, which is the whole declared range.
+          - { peer: '@anthropic-ai/sdk', version: '0' }
+          - { peer: '@google/genai', version: '1' }
+          - { peer: '@google/genai', version: '2' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
