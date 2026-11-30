@@ -40,12 +40,30 @@
  */
 import { stripFence } from '../detectors/json.js';
 
-/** Collects every string leaf, in document order. */
-function stringValues(value: unknown, out: string[] = []): string[] {
-  if (typeof value === 'string') out.push(value);
-  else if (Array.isArray(value)) for (const item of value) stringValues(item, out);
-  else if (value !== null && typeof value === 'object') {
-    for (const item of Object.values(value)) stringValues(item, out);
+/**
+ * Collects every string leaf, in document order.
+ *
+ * Iterative, with an explicit stack, because `JSON.parse` is not recursive and
+ * this used to be. V8 parses an array nested twenty thousand deep without
+ * complaint, and the recursive walk over it overflowed the call stack -- a
+ * `RangeError` out of `checkOutput`, which promises never to throw, and out of
+ * every adapter call with `checkToolArguments: true`, where the payload is
+ * whatever the model chose to send. Children are pushed in reverse so they pop
+ * in order.
+ */
+function stringValues(root: unknown): string[] {
+  const out: string[] = [];
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (typeof value === 'string') {
+      out.push(value);
+    } else if (Array.isArray(value)) {
+      for (let i = value.length - 1; i >= 0; i--) stack.push(value[i]);
+    } else if (value !== null && typeof value === 'object') {
+      const items = Object.values(value);
+      for (let i = items.length - 1; i >= 0; i--) stack.push(items[i]);
+    }
   }
   return out;
 }

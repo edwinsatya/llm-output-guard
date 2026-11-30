@@ -117,8 +117,11 @@ export function checkOutput(
 
   if (opts.maxRepetition != null) {
     // The worst span, not the average: a loop confined to one array element is
-    // still a loop, and averaging is what hides it.
-    const s = Math.max(...spans.map((span) => repetitionScore(span, { n: opts.ngram })));
+    // still a loop, and averaging is what hides it. A loop rather than
+    // `Math.max(...spans)`, because spreading a JSON array of ~125k strings
+    // exceeds the engine's argument limit and throws a `RangeError`.
+    let s = 0;
+    for (const span of spans) s = Math.max(s, repetitionScore(span, { n: opts.ngram }));
     add('REPETITION', s, opts.maxRepetition,
       `${Math.round(s * 100)}% of ${opts.ngram}-grams are duplicates.`);
   }
