@@ -1,5 +1,213 @@
 # llm-output-guard
 
+## 1.13.0
+
+### Minor Changes
+
+- 8201244: `check --config <file>` reads options from a JSON file, so CI can assert your own thresholds rather than only a preset's.
+
+  ```bash
+  npx llm-output-guard check logs/*.txt --config guard.json --quiet
+  ```
+
+  The file is applied over `--preset` (`chat` by default). It takes the same
+  option names as the library, the ones `calibrate` prints beside each `suggest`
+  line, so the file a service passes to `withOutputGuard` is the one CI checks.
+  Options that only mean something on a live client (`onDegenerate`, `window`,
+  `checkToolArguments`, ...) are accepted and set aside.
+
+  A config is checked more strictly than options in code, because it is edited by
+  hand. An unknown key exits 2 and names itself instead of being ignored, so a
+  misspelt threshold cannot leave the default in force while the file looks
+  tuned. Values follow the rules the library applies at setup, and switches must
+  be `true` or `false`. `schema` is refused with a pointer to `requiredKeys`,
+  since a validator cannot be written as JSON.
+
+  Under `--trace` the file holds the run options (`window`, `minTurns`,
+  `minRepeats`, `maxPeriod`, `maxAgentLoop`, `ignoreTools`), and a flag on the
+  command line beats the file.
+
+- 4bb9c5e: The CLI answers `--version`, refuses options it does not know, stops waiting on
+  a terminal, and exits `2` from either command when a run could not happen.
+
+  - **`--version`** (or `-v`) prints the installed version. It used to fall
+    through to `calibrate`, which then sat waiting on stdin with no prompt.
+  - **Unknown options are an error**, exit `2`, naming the option. They were
+    dropped without a word, so `check reply.txt --jsn` printed the human report
+    and `check reply.txt --expect-json` checked the reply as plain chat: a run
+    that looked configured and was not. The values of valued options are still
+    passed through, so `--window -1` reaches the range check that names it.
+  - **Nothing piped in, no file given** is an error too, rather than a silent wait
+    for an end-of-file nobody knew to type. Both commands say what they wanted.
+  - **`calibrate` exits `2`** for an unreadable file, a bad `--fpr`, unknown
+    options, and input with no scores in it. It returned `1` for most of those,
+    which in `check` means "something was degenerate", so a script treating the
+    two commands alike read a typo as a finding. A minor rather than a patch for
+    this reason: a script that tested for exactly `1` from `calibrate` sees `2`.
+  - `--help` lists `--json` and `--quiet` under `check`'s own options, where they
+    apply, instead of under `--trace`, where they had drifted.
+
+- fdbe9ad: `parse()` is guarded, on both SDKs, and so is Anthropic's `beta.messages`.
+
+  Wrapping a client guarded `create` and nothing that merely called it. OpenAI's
+  `chat.completions.parse` and `responses.parse` call `create` through the SDK's
+  own reference to the unwrapped client, and Anthropic's `messages.parse` calls it
+  on the unwrapped resource, so every one of them returned a loop as a healthy
+  answer from a client that looked guarded. `parse` is the method structured
+  output is usually written with, which made it the worst place to be silent.
+  `beta.messages` is a separate resource with its own `create` and was never
+  guarded at all.
+
+  All five now go through the same check as `create`. Each resolves to the same
+  shape plus a `parsed` field, so nothing about how a response is read changes,
+  and the inner `create` still bypasses the guard, so a call is checked exactly
+  once rather than twice. A minor rather than a patch because calls that used to
+  pass unchecked can now throw `DegenerateOutputError`, which is the point, and
+  is also a change in what a caller's code sees.
+
+  `chat.completions.stream()`, `runTools()` and Anthropic's `messages.stream()`
+  are still unguarded, as documented in `docs/adapters.md`.
+
+- 197e053: Option values are checked. A guard built with one out of range throws at setup; `checkOutput` and `checkTrace` ignore it and use the default.
+
+  Every threshold is compared as `score > threshold`, so a bad value never failed
+  loudly; it changed what the guard did. `maxRepetition: 40`, a percentage where
+  a share was meant, passed every response. `NaN`, which is what a config value
+  that did not parse becomes, passed every response too. `ngram: 0` failed
+  healthy prose, `minRepeats: 1` called every agent run a loop, and
+  `requiredKeys: 'id'` or a `schema` that is not one threw from inside
+  `checkOutput`.
+
+  **At setup**, `withOutputGuard` (all three providers), `outputGuard`,
+  `createStreamGuard`, `guardStream` and `createAgentGuard` now throw a
+  `TypeError` naming every bad option and what it accepts:
+
+  ```
+  llm-output-guard: invalid options: maxRepetition must be a number from 0 to 1, or null, got 40; ngram must be a whole number, 1 or more, got 0.
+  ```
+
+  Setup also rejects values the detectors would quietly abstain on: an
+  `expectScript` or `expectLang` that is not in `supportedScripts` /
+  `supportedLanguages`, `redundancyScope: 'jsonvalues'`, an `onDegenerate` other
+  than `'throw'`, `'abort'` or `'ignore'`, and an options argument that is not an
+  object (`withOutputGuard(client, 'chat')`). `guardStream` now checks its options
+  when it is called rather than on the first chunk, and rejects the adapters'
+  `onDegenerate: 'abort'`, which used to surface as "onDegenerate is not a
+  function" at the first loop it should have reported.
+
+  **Per call**, `checkOutput` and `checkTrace` still never throw. They treat a bad
+  value as unset, exactly like `undefined`. `checkTrace(turns, null)` no longer
+  throws either.
+
+  The CLI's `--window`, `--min-turns` and `--max-agent-loop` use the same rules,
+  so `--window 0` or `--max-agent-loop 2` exits 2 rather than being accepted and
+  then ignored.
+
+  Nothing valid changes: every preset, `null` to disable, `undefined`, both ends
+  of each range, and keys this package does not know are all accepted as before.
+  If you were passing a value out of range, the detector it named was not
+  running the way you meant. `checkOutput` now runs it at its default, and a
+  guard built at startup tells you so at startup.
+
+  Bundles grow by about 0.65 KB min+gzip per entry (0.4 KB for `./agent`), and
+  the size budgets move by the same amount.
+
+### Patch Changes
+
+- 41ea02d: `llm-output-guard/agent` no longer bundles the script and language tables it never reads, which saves about 0.7 KB min+gzip and brings it to 2.1 KB.
+
+  `./agent` shares a build chunk with the per-response detectors, and a bundler
+  keeps any top-level call it cannot prove pure. `supportedScripts` and
+  `supportedLanguages` are each an `Object.keys(...)` call, so every bundle of
+  `./agent` kept both, and with them the script regexes and all eight
+  function-word lists, none of which `./agent` reads. Both are now marked pure.
+
+  Nothing else moves. The other entry points use those tables and are the same
+  size, and the CommonJS build was never affected, because it bundles each entry
+  on its own. The `./agent` size budget comes down to 2.5 KB so the saving cannot
+  quietly come back.
+
+- d0adf47: `instanceof DegenerateOutputError` holds across every entry point and both builds.
+
+  The CommonJS build bundles each entry point whole, so each one carried its own
+  copy of the class. An error thrown by `require('llm-output-guard/openai')` --
+  or `/anthropic`, `/google`, `/ai-sdk`, `/agent` -- was not an instance of the
+  `DegenerateOutputError` exported by `require('llm-output-guard')` -- and the
+  adapter subpaths do not export the class, so the root is where anyone catching
+  an adapter's error imports it from. No ES module needed to be involved. The ES build shares one class between its entry points, but an app
+  that `import`s the package while a dependency `require`s it had two classes
+  the same way.
+
+  So the `error instanceof DegenerateOutputError` retry predicate returned
+  `false` for exactly the errors it was written for, and a degenerate response
+  was handled as an ordinary failure instead of falling back.
+
+  `instanceof` now checks a brand (`Symbol.for`) rather than class identity, so
+  it holds for an error from any copy of the package. A subclass you define keeps
+  ordinary `instanceof`. Nothing is added to the error's own properties, so what
+  you log or serialise is unchanged. `npm run check:resolution` now asserts this
+  against the packed tarball, in both formats, for every entry point.
+
+- bb1f1d8: `redundancyScope: 'jsonValues'` no longer throws on very wide or very deep payloads.
+
+  `checkOutput` promises never to throw, and under `'jsonValues'` it could, in two
+  ways. The worst span's `REPETITION` score was taken with
+  `Math.max(...spans)`, and spreading that many arguments exceeds the engine's
+  limit: a JSON array of about 125k strings threw a `RangeError` in plain Node.
+  And the walk that collects those strings was recursive, so an array nested 20k
+  deep overflowed the call stack even though `JSON.parse` had read it without
+  complaint.
+
+  Neither is a healthy response, but the failure is in the wrong place. A
+  `RangeError` is not a `DegenerateOutputError`, so it slips past the retry
+  predicate the README recommends, and with `checkToolArguments: true` the
+  payload is whatever the model chose to send as arguments. Both are now loops:
+  the same scores, the same document order, no limit but memory.
+
+- ac1b03a: Releases are published from GitHub Actions with npm provenance.
+
+  Until now each version was published from a maintainer's machine, so nothing
+  tied a tarball on npm to a commit in the repository. From this release a pushed
+  version tag publishes through npm trusted publishing: no long-lived token
+  exists to leak, and every version carries a signed attestation naming the
+  repository, the workflow and the commit it was built from. `npm audit
+signatures` checks it, and npmjs.com shows it on the version page.
+
+  Nothing in the package changes.
+
+- 0897957: The published package is 228 KB instead of 631 KB, and installs at 0.9 MB
+  instead of 2.2 MB.
+
+  Most of it was source maps carrying a full copy of `src/` inlined, once per
+  format: 1.6 MB of maps for a 6 KB bundle. They now map without inlining the
+  sources, so a stack trace under `--enable-source-maps` still points at the
+  `src/` file and line. The CommonJS build of the CLI is gone too: `bin` has
+  always pointed at `dist/bin.js`, and the `exports` map never admitted
+  `dist/bin.cjs`, so nothing could reach it.
+
+  Nothing a consumer imports changes. The code in every bundle is identical; only
+  the internal chunk file names differ, because their hash covers the map. The
+  size budget is unchanged.
+
+- 210678f: An option set to `undefined` keeps its default instead of switching its detector off.
+
+  Every options merge was `{ ...DEFAULTS, ...options }`, and a spread copies a key
+  that is present with the value `undefined`. So
+  `{ ...presets.chat, maxTailLoop: config.tailLoop }`, with `tailLoop` missing from
+  the config, turned `TAIL_LOOP` off: the check reads `!= null` as enabled, and
+  `score > undefined` is never true. The same went for every nullable threshold,
+  `minLength`, and the agent detector, where `minRepeats` or `maxPeriod` set to
+  `undefined` made the period search run zero times and scored a six-turn loop
+  0.000. `ngram: undefined` printed "undefined-grams".
+
+  `undefined` now means what an absent key means, in `checkOutput`, every stream
+  and adapter path built on it, and `checkTrace` / `createAgentGuard`. `null` is
+  still the way to disable a detector, and is unchanged.
+
+  A patch, because no default and no threshold moved. It does mean a caller who
+  was passing `undefined` gets the detectors they configured back; if you were
+  relying on `undefined` to disable one, pass `null`.
+
 ## 1.12.1
 
 ### Patch Changes

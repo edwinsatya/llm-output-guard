@@ -372,7 +372,7 @@
     <a href="https://github.com/edwinsatya/llm-output-guard">GitHub</a>
     <a href="https://www.npmjs.com/package/llm-output-guard">npm</a>
     <span>Specimens are the project&rsquo;s own test fixtures.</span>
-    <span class="ver">v1.12.1</span>
+    <span class="ver">v1.13.0</span>
   </footer>
 </div>
 
@@ -624,7 +624,6 @@ function languageMismatchScore(text, expected, options = {}) {
   if (target >= best) return 0;
   return Math.min(1, (best - target) / best);
 }
-var supportedLanguages = Object.keys(PROFILES);
 
 // src/detectors/script.ts
 var SCRIPTS = {
@@ -639,7 +638,6 @@ var SCRIPTS = {
   hebrew: /\p{Script=Hebrew}/u,
   thai: /\p{Script=Thai}/u
 };
-var supportedScripts = Object.keys(SCRIPTS);
 var LETTER_OR_MARK = /[\p{L}\p{M}]/gu;
 var SCRIPT_NEUTRAL = /[\p{sc=Common}\p{sc=Inherited}]/u;
 var FENCED_BLOCK = /```[\s\S]*?```/g;
@@ -705,11 +703,19 @@ function promptEchoDetail(text, prompt, options = {}) {
 }
 
 // src/internal/json-scope.ts
-function stringValues(value, out = []) {
-  if (typeof value === "string") out.push(value);
-  else if (Array.isArray(value)) for (const item of value) stringValues(item, out);
-  else if (value !== null && typeof value === "object") {
-    for (const item of Object.values(value)) stringValues(item, out);
+function stringValues(root) {
+  const out = [];
+  const stack = [root];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (typeof value === "string") {
+      out.push(value);
+    } else if (Array.isArray(value)) {
+      for (let i = value.length - 1; i >= 0; i--) stack.push(value[i]);
+    } else if (value !== null && typeof value === "object") {
+      const items = Object.values(value);
+      for (let i = items.length - 1; i >= 0; i--) stack.push(items[i]);
+    }
   }
   return out;
 }
@@ -723,6 +729,60 @@ function redundancySpans(text, scope) {
   }
   const values = stringValues(parsed);
   return values.length > 0 ? values : [""];
+}
+
+// src/internal/defined-only.ts
+function definedOnly(options) {
+  const out = {};
+  if (options == null) return out;
+  for (const key of Object.keys(options)) {
+    if (options[key] !== void 0) out[key] = options[key];
+  }
+  return out;
+}
+
+// src/internal/option-rules.ts
+var isRate = (v) => typeof v === "number" && v >= 0 && v <= 1;
+var isStrings = (v) => Array.isArray(v) && v.every((s) => typeof s === "string");
+var RATE = [isRate, "a number from 0 to 1"];
+var THRESHOLD = [(v) => v === null || isRate(v), "a number from 0 to 1, or null"];
+var SIZE = [(v) => typeof v === "number" && v >= 0, "a number, 0 or more"];
+var STRINGS = [isStrings, "an array of strings"];
+var CHECK_RULES = {
+  minLength: SIZE,
+  maxRepetition: THRESHOLD,
+  maxTailLoop: THRESHOLD,
+  maxCharTailLoop: THRESHOLD,
+  maxCompressibility: THRESHOLD,
+  maxTruncation: THRESHOLD,
+  nonSpacedCutoff: RATE,
+  maxScriptMismatch: RATE,
+  maxPromptEcho: RATE,
+  maxLangMismatch: RATE,
+  ngram: [(v) => Number.isInteger(v) && v >= 1, "a whole number, 1 or more"],
+  requiredKeys: STRINGS,
+  schema: [
+    (v) => !v || typeof v["~standard"]?.validate === "function",
+    "a Standard Schema validator"
+  ]
+};
+var AGENT_RULES = {
+  window: [(v) => Number.isInteger(v) && v >= 1, "a whole number, 1 or more"],
+  minTurns: [(v) => Number.isInteger(v) && v >= 0, "a whole number, 0 or more"],
+  minRepeats: [(v) => Number.isInteger(v) && v >= 2, "a whole number, 2 or more"],
+  maxPeriod: [(v) => Number.isInteger(v) && v >= 1, "a whole number, 1 or more"],
+  maxAgentLoop: THRESHOLD,
+  ignoreTools: [(v) => v === null || isStrings(v), "an array of strings"]
+};
+var broken = (sets, key, value) => {
+  if (value === void 0) return void 0;
+  const rule = sets.find((set) => Object.hasOwn(set, key))?.[key];
+  return rule && !rule[0](value) ? rule : void 0;
+};
+function usable(options, ...sets) {
+  const out = definedOnly(options);
+  for (const key of Object.keys(out)) if (broken(sets, key, out[key])) delete out[key];
+  return out;
 }
 
 // src/check.ts
@@ -743,7 +803,7 @@ var DEFAULTS = {
   redundancyScope: "document"
 };
 function checkOutput(text, options = {}) {
-  const opts = { ...DEFAULTS, ...options };
+  const opts = { ...DEFAULTS, ...usable(options, CHECK_RULES) };
   const reasons = [];
   const scores = {};
   const modes = {};
@@ -778,7 +838,8 @@ function checkOutput(text, options = {}) {
   }
   const spans = redundancySpans(text, opts.redundancyScope);
   if (opts.maxRepetition != null) {
-    const s = Math.max(...spans.map((span) => repetitionScore(span, { n: opts.ngram })));
+    let s = 0;
+    for (const span of spans) s = Math.max(s, repetitionScore(span, { n: opts.ngram }));
     add(
       "REPETITION",
       s,
@@ -875,6 +936,31 @@ function checkOutput(text, options = {}) {
     json: parsedJson
   };
 }
+var BRAND = /* @__PURE__ */ Symbol.for("llm-output-guard.DegenerateOutputError");
+var DegenerateOutputError = class _DegenerateOutputError extends Error {
+  verdict;
+  /** Marks this as safe to retry against another provider. */
+  retryable = true;
+  /**
+   * `instanceof` by brand rather than by class identity, so it holds across
+   * the ES and CommonJS builds, every subpath, and any copy of this package a
+   * dependency brought along.
+   *
+   * Only for this class itself. A subclass of yours gets ordinary `instanceof`
+   * back, so `instanceof MySubclass` does not start matching every
+   * `DegenerateOutputError` it inherits from.
+   */
+  static [Symbol.hasInstance](value) {
+    if (this !== _DegenerateOutputError) return Function.prototype[Symbol.hasInstance].call(this, value);
+    return typeof value === "object" && value !== null && value[BRAND] === true;
+  }
+  constructor(verdict) {
+    super(`Degenerate LLM output: ${verdict.reasons.map((r) => r.code).join(", ")}`);
+    this.name = "DegenerateOutputError";
+    this.verdict = verdict;
+  }
+};
+Object.defineProperty(DegenerateOutputError.prototype, BRAND, { value: true });
 
 // src/presets.ts
 var presets = {
@@ -981,8 +1067,11 @@ var AGENT_LOOP_DEFAULTS = {
   maxPeriod: 4
 };
 function agentLoopDetail(turns, options = {}) {
-  const { window, minTurns, minRepeats, maxPeriod } = { ...AGENT_LOOP_DEFAULTS, ...options };
-  const ignore = new Set(options.ignoreTools ?? []);
+  const { window, minTurns, minRepeats, maxPeriod, ignoreTools } = {
+    ...AGENT_LOOP_DEFAULTS,
+    ...usable(options, AGENT_RULES)
+  };
+  const ignore = new Set(ignoreTools ?? []);
   const none = { score: 0, period: 0, repeats: 0, measured: 0, cycle: [] };
   if (!Array.isArray(turns)) return none;
   const fingerprints = [];
@@ -994,8 +1083,7 @@ function agentLoopDetail(turns, options = {}) {
     fingerprints.push(fp);
     labels.push(labelTurn(turn, ignore));
   }
-  const size = Math.max(1, window);
-  const tail = fingerprints.slice(-size);
+  const tail = fingerprints.slice(-window);
   if (tail.length < minTurns) return { ...none, measured: tail.length };
   const detail = periodicDetail(tail, { maxPeriod, minRepeats, minSample: minTurns });
   const cycle = detail.period > 0 ? labels.slice(-detail.period) : [];
@@ -1012,7 +1100,8 @@ function labelTurn(turn, ignore) {
 // src/agent.ts
 var MAX_AGENT_LOOP = 0.4;
 function checkTrace(turns, options = {}) {
-  const threshold = options.maxAgentLoop === void 0 ? MAX_AGENT_LOOP : options.maxAgentLoop;
+  const { maxAgentLoop } = usable(options, AGENT_RULES);
+  const threshold = maxAgentLoop === void 0 ? MAX_AGENT_LOOP : maxAgentLoop;
   const reasons = [];
   const scores = {};
   if (threshold == null) return { ok: true, reasons, scores };
