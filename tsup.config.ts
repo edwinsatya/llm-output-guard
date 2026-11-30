@@ -11,6 +11,17 @@ const shared = {
   treeshake: true,
   target: 'es2022',
   outExtension: ({ format }) => ({ js: format === 'cjs' ? '.cjs' : '.js' }),
+  /*
+   * Maps without the sources inlined. With them, the maps were 1.6 MB of a
+   * 2.2 MB install -- a full second copy of `src/` per format, for a package
+   * whose bundle is 6 KB. Without them a stack trace under
+   * `--enable-source-maps` still resolves to the `src/` file and line, which
+   * is what a map is for here; the output is not minified, so reading
+   * `dist/` directly is the other half and needs no map at all.
+   */
+  esbuildOptions(options) {
+    options.sourcesContent = false;
+  },
 } satisfies Options;
 
 export default defineConfig([
@@ -32,6 +43,9 @@ export default defineConfig([
     // `clean` is off so this does not delete the library built above.
     ...shared,
     entry: ['src/bin.ts'],
+    // ESM only. `bin` points at `dist/bin.js` and nothing can `require` an
+    // executable, so the CommonJS copy was 50 KB plus its map that never ran.
+    format: ['esm'],
     dts: false,
     clean: false,
     banner: { js: '#!/usr/bin/env node' },
