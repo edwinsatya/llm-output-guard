@@ -73,7 +73,7 @@ describe('the executable', () => {
 
   it('exits non-zero on an unreadable file', async () => {
     const { code, stderr } = await cli(['calibrate', 'nope.jsonl']);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(stderr).toContain('Could not read');
   }, 30_000);
 });

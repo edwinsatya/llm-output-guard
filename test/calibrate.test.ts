@@ -157,15 +157,16 @@ describe('cli', () => {
     expect(out).toContain('calibrate');
   });
 
+  // 2, as in `check`: the run could not happen. 1 is `check`'s "degenerate".
   it('rejects a nonsensical --fpr', async () => {
     const { code, out } = await capture(['calibrate', '--fpr', '5', 'x.jsonl']);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(out).toContain('between 0 and 1');
   });
 
   it('reports a readable error for a missing file', async () => {
     const { code, out } = await capture(['calibrate', 'does-not-exist.jsonl']);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(out).toContain('Could not read');
   });
 });

@@ -7,6 +7,13 @@
  * you do not run.
  */
 import { readFileSync } from 'node:fs';
+/*
+ * The version, for `--version`. Imported rather than read from disk at run
+ * time so it is inlined into the bundle: `dist/bin.js` cannot rely on where
+ * npm put `package.json` relative to it. Only `bin.ts` imports this module, so
+ * none of the library entry points carry it.
+ */
+import pkg from '../package.json' with { type: 'json' };
 import { calibrate, type ScoreSample } from './calibrate.js';
 import { checkOutput } from './check.js';
 import { checkTrace } from './agent.js';
@@ -141,6 +148,37 @@ function parseLines(text: string): { samples: ScoreSample[]; skipped: number } {
   }
 
   return { samples, skipped };
+}
+
+/**
+ * True when stdin is a terminal, i.e. nothing was piped in.
+ *
+ * Reading stdin then waits for an end-of-file the user does not know to type,
+ * so `npx llm-output-guard calibrate` with no file sat silent until Ctrl-C --
+ * and so did `--version`, which used to fall through to the same read. Both
+ * commands refuse instead, and say what they wanted.
+ */
+const nothingPiped = (): boolean => process.stdin.isTTY === true;
+
+/**
+ * The first argument that looks like an option and is not one this command
+ * takes, skipping the values of options that take one.
+ *
+ * Unknown options used to be dropped without a word, so `--jsn` printed the
+ * human report and `--expect-json` checked as plain chat -- a run that looks
+ * configured and is not. A lone `-` is left alone, as is anything that only
+ * follows a valued option, which is how `--window -1` reaches the range check
+ * that names it.
+ */
+function unknownOption(
+  args: readonly string[],
+  known: ReadonlySet<string>,
+  valued: ReadonlySet<string>,
+): string | undefined {
+  return args.find(
+    (arg, i) =>
+      arg.length > 1 && arg.startsWith('-') && !known.has(arg) && !valued.has(args[i - 1] ?? ''),
+  );
 }
 
 function readStdin(): Promise<string> {
@@ -461,6 +499,13 @@ function runCheck(args: string[]): Promise<number> | number {
     ['--max-agent-loop', 'maxAgentLoop'],
   ];
   const VALUED = new Set(['--preset', '--ignore-tools', ...numeric.map(([flag]) => flag)]);
+  const KNOWN = new Set(['--json', '--jsonl', '--trace', '--quiet', ...VALUED]);
+
+  const unknown = unknownOption(args, KNOWN, VALUED);
+  if (unknown) {
+    process.stderr.write(`Unknown option for check: ${unknown}. See --help.\n`);
+    return 2;
+  }
 
   for (const [flag, key] of numeric) {
     const at = args.indexOf(flag);
@@ -567,6 +612,11 @@ function runCheck(args: string[]): Promise<number> | number {
       }
     };
 
+    if (files.length === 0 && nothingPiped()) {
+      process.stderr.write('No input. Pass a file, or pipe text on stdin.\n');
+      return 2;
+    }
+
     try {
       if (files.length === 0) ingest('stdin', await readStdin());
       else for (const file of files) ingest(file, readFileSync(file, 'utf8'));
@@ -621,6 +671,8 @@ llm-output-guard — two commands, and they compose
   check       score responses you already have
   calibrate   derive thresholds from scored responses
 
+  --version   print the installed version
+
 llm-output-guard check — score responses you already have
 
   npx llm-output-guard check reply.txt
@@ -631,6 +683,8 @@ Options
   --preset <name>  chat | strictJson | longForm | lenient (default chat)
   --jsonl          read input as JSONL, one logged response per line
   --trace          read input as agent runs, one run per line
+  --json           emit a verdict per response as JSONL, for calibrate
+  --quiet          no per-response output; the exit code is the answer
 
 With --trace, scoring the run instead of the response:
   --ignore-tools <a,b>   tools whose calls are not compared — a job poller,
@@ -638,11 +692,9 @@ With --trace, scoring the run instead of the response:
   --max-agent-loop <n>   cycle-coverage threshold (default 0.4)
   --window <n>           trailing turns inspected (default 12)
   --min-turns <n>        turns required before judging at all (default 4)
-  --json           emit a verdict per response as JSONL, for calibrate
-  --quiet          no per-response output; the exit code is the answer
 
 Exit code is the point in CI: 0 when everything passed, 1 when anything was
-judged degenerate, 2 when the input could not be read.
+judged degenerate, 2 when the input could not be read or an option is wrong.
 
 Under --jsonl the response text is dug out of each line, liberally. A bare
 string, an obvious field, or a raw provider envelope all work:
@@ -685,6 +737,9 @@ Options
   --fpr <rate>   share of traffic you accept flagging (default 0.001)
   --json         emit the calibration as JSON instead of a report
 
+Exits 0 with a report, 2 when the input could not be read, held no scores,
+or an option is wrong.
+
 Input is JSONL, one logged verdict per line. A bare scores object, a whole
 Verdict, or a wider log record containing either all work:
 
@@ -713,7 +768,7 @@ function report(text: string, fpr: number, asJson: boolean): number {
       `No scores found${skipped ? ` (${skipped} lines had none)` : ''}.\n` +
         'Expected JSONL with reason codes such as REPETITION or TAIL_LOOP.\n',
     );
-    return 1;
+    return 2;
   }
 
   const result = calibrate(samples, { falsePositiveRate: fpr });
@@ -790,6 +845,11 @@ function report(text: string, fpr: number, asJson: boolean): number {
 export async function main(argv: string[]): Promise<number> {
   const args = argv.slice(2);
 
+  if (args.includes('--version') || args.includes('-v')) {
+    process.stdout.write(`${pkg.version}\n`);
+    return 0;
+  }
+
   if (args.includes('--help') || args.includes('-h') || args.length === 0) {
     process.stdout.write(USAGE);
     return args.length === 0 ? 1 : 0;
@@ -807,25 +867,42 @@ export async function main(argv: string[]): Promise<number> {
   const command = args[0] === 'calibrate' ? args.slice(1) : args;
   const asJson = command.includes('--json');
 
+  /*
+   * The same exit code as `check` for the same failures. This returned 1 for
+   * an unreadable file and a bad `--fpr`, which in `check` is the code for
+   * "something was degenerate" -- so a script treating the two commands alike
+   * read a typo as a finding.
+   */
+  const unknown = unknownOption(command, new Set(['--json', '--fpr']), new Set(['--fpr']));
+  if (unknown) {
+    process.stderr.write(`Unknown option for calibrate: ${unknown}. See --help.\n`);
+    return 2;
+  }
+
   let fpr = 0.001;
   const fprAt = command.indexOf('--fpr');
   if (fprAt !== -1) {
     const parsed = Number(command[fprAt + 1]);
     if (!Number.isFinite(parsed) || parsed <= 0 || parsed >= 1) {
       process.stderr.write('--fpr expects a rate between 0 and 1, e.g. 0.001\n');
-      return 1;
+      return 2;
     }
     fpr = parsed;
   }
 
   const file = command.find((arg, i) => !arg.startsWith('--') && command[i - 1] !== '--fpr');
 
+  if (!file && nothingPiped()) {
+    process.stderr.write('No input. Pass a scores file, or pipe JSONL on stdin.\n');
+    return 2;
+  }
+
   let text: string;
   try {
     text = file ? readFileSync(file, 'utf8') : await readStdin();
   } catch (error) {
     process.stderr.write(`Could not read ${file ?? 'stdin'}: ${(error as Error).message}\n`);
-    return 1;
+    return 2;
   }
 
   return report(text, fpr, asJson);

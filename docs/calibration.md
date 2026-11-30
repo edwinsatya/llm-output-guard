@@ -37,7 +37,9 @@ agent's tool use instead of any degeneration.
 
 `check` is also an assertion. The exit code is **0** when everything passed,
 **1** when anything was judged degenerate, and **2** when the input could not be
-read — so it drops into CI or an eval suite as-is:
+read or an option is wrong — so it drops into CI or an eval suite as-is.
+`calibrate` uses **2** for the same failures, so a typo is never read as a
+finding:
 
 ```bash
 npx llm-output-guard check fixtures/*.txt --preset strictJson --quiet
