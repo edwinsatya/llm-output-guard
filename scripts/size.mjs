@@ -38,7 +38,7 @@ const BUDGET = {
   'anthropic': 8200,
   'google': 8500,
   'ai-sdk': 7700,
-  'agent': 3200,
+  'agent': 2500,
 };
 
 const results = [];

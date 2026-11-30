@@ -93,7 +93,7 @@ from shared chunks, so on its own it reads about a third of the truth.
 | `./anthropic` | 7.7 KB |
 | `./google` | 7.8 KB |
 | `./ai-sdk` | 6.7 KB |
-| `./agent` | 2.8 KB |
+| `./agent` | 2.1 KB |
 
 An adapter subpath is *not* additive with the root: it bundles the detectors it
 needs, so importing both costs about what the larger one costs alone. `./agent`

@@ -96,4 +96,9 @@ export function languageMismatchScore(
   return Math.min(1, (best - target) / best);
 }
 
-export const supportedLanguages = Object.keys(PROFILES);
+/**
+ * Every code {@link languageMismatchScore} accepts. Pure for the reason
+ * `supportedScripts` is: unannotated, this call kept every word list in
+ * `./agent`.
+ */
+export const supportedLanguages = /* @__PURE__ */ Object.keys(PROFILES);

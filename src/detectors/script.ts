@@ -47,8 +47,15 @@ const SCRIPTS: Record<ScriptName, RegExp> = {
   thai: /\p{Script=Thai}/u,
 };
 
-/** Every script name {@link scriptMismatchScore} accepts. */
-export const supportedScripts = Object.keys(SCRIPTS) as ScriptName[];
+/**
+ * Every script name {@link scriptMismatchScore} accepts.
+ *
+ * Marked pure, because a bundler cannot know `Object.keys` has no side effects
+ * and keeps any top-level call it cannot prove pure -- and keeping this one
+ * keeps the table beneath it. `./agent` shares a chunk with this module and
+ * reads neither; without the annotation it shipped both.
+ */
+export const supportedScripts = /* @__PURE__ */ Object.keys(SCRIPTS) as ScriptName[];
 
 /** Letters and marks -- the only characters that carry script evidence. */
 const LETTER_OR_MARK = /[\p{L}\p{M}]/gu;
