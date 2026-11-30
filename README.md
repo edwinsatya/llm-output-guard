@@ -281,6 +281,7 @@ because only one of those is evidence.
 ## Design notes
 
 - **Zero runtime dependencies**, enforced in CI. Node ≥ 18; works on edge, browser, Deno, Bun.
+- **Published with provenance.** From 1.13.0 every release is published by GitHub Actions through npm trusted publishing, with no stored token, so `npm audit signatures` verifies the tarball you installed was built from this repository at the tagged commit.
 - **The size claim is a budget, not a memory.** `npm run size` bundles each entry, minifies and gzips it, and fails over budget — enforced in CI beside the zero-dependency check, because a number in prose is the cheapest thing in a repo to go stale.
 - **Types resolve on old and new TypeScript alike**, and it is checked rather than assumed. `npm run check:resolution` packs the tarball and typechecks every entry point under `node`, `node16`, `nodenext` and `bundler` on TypeScript 5 and 7 — enforced in CI. `moduleResolution: "node"` ignores the `exports` map, which is why `typesVersions` is there too.
 - **Pure and synchronous.** No network, no clock, no randomness — safe on a hot path, trivial to test.

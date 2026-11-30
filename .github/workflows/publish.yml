@@ -1,0 +1,81 @@
+name: Publish
+
+# Publishes to npm when a version tag is pushed, through npm trusted
+# publishing. No token is stored anywhere: GitHub's OIDC token is exchanged
+# for a short-lived credential scoped to this package, and the release carries
+# a provenance attestation tying the tarball to this repository, this workflow
+# and the tagged commit -- which `npm audit signatures` verifies for anyone
+# who installs it.
+#
+# Releasing:
+#
+#   npm run release:prepare            # changeset version + playground
+#   git commit -am "1.13.0"
+#   git tag -a v1.13.0 -m "1.13.0"
+#   git push origin main v1.13.0
+#
+# The trusted publisher on npmjs.com names this file, `publish.yml`, exactly.
+# Renaming it -- or moving the job to a self-hosted runner, which trusted
+# publishing does not support -- fails the publish until that setting matches.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # A fork pushing a tag has no trust relationship with the package, so it
+    # would only ever fail; skip it rather than send a red run.
+    if: github.repository == 'edwinsatya/llm-output-guard'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # The OIDC token npm exchanges for the publish credential.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Trusted publishing needs Node 22.14+ and npm 11.5.1+.
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: npm
+      - run: npm install -g npm@^11.5.1
+
+      - name: The tag is the version being published
+        run: |
+          VERSION="v$(node -p "require('./package.json').version")"
+          if [ "$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json ($VERSION)."
+            echo "Run npm run release:prepare and commit before tagging."
+            exit 1
+          fi
+
+      - name: Every changeset has been released
+        run: |
+          PENDING=$(find .changeset -name '*.md' ! -name README.md | wc -l)
+          if [ "$PENDING" != "0" ]; then
+            echo "$PENDING changeset(s) not yet in CHANGELOG.md -- this tag would publish"
+            echo "changes its release notes do not mention. Run npm run release:prepare."
+            exit 1
+          fi
+
+      - run: npm ci
+
+      # `npm publish` runs prepublishOnly (typecheck, test, build, playground).
+      # These are the CI gates it does not run, repeated because a tag can be
+      # pushed before CI on its commit has finished, and a publish is the one
+      # step here that cannot be taken back.
+      - run: npm run size
+      - run: npm run check:resolution
+
+      # Provenance is automatic under trusted publishing; the flag is explicit
+      # so a change to that default cannot quietly drop the attestation.
+      - run: npm publish --provenance --access public

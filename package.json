@@ -131,7 +131,8 @@
     "playground": "npm run build --silent && node scripts/build-playground.mjs",
     "prepublishOnly": "npm run typecheck && npm run test && npm run build && npm run playground",
     "bench": "npm run build --silent && node scripts/bench.mjs",
-    "size": "npm run build --silent && node scripts/size.mjs"
+    "size": "npm run build --silent && node scripts/size.mjs",
+    "release:prepare": "changeset version && npm run playground"
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": ">=0.60.0 <1.0.0",
