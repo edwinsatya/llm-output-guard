@@ -239,11 +239,40 @@ export function checkOutput(
   };
 }
 
+/**
+ * What makes an error a {@link DegenerateOutputError}, wherever it was built.
+ *
+ * `Symbol.for`, so every copy of this module resolves the same symbol -- and
+ * there is always more than one copy. The CommonJS build bundles each entry
+ * point whole, so `require('llm-output-guard')` and
+ * `require('llm-output-guard/openai')` each carry their own class; the ES build
+ * shares one, but an app that `import`s the package while a dependency
+ * `require`s it loads both builds. Before 1.13 `instanceof` compared class
+ * identity, so on CommonJS the error an adapter threw was not an instance of
+ * the class you imported to catch it -- the retry predicate everyone writes
+ * first, failing for no reason visible in the code.
+ */
+const BRAND = Symbol.for('llm-output-guard.DegenerateOutputError');
+
 /** Error thrown by {@link assertOutput}, carrying the full verdict. */
 export class DegenerateOutputError extends Error {
   readonly verdict: Verdict;
   /** Marks this as safe to retry against another provider. */
   readonly retryable = true;
+
+  /**
+   * `instanceof` by brand rather than by class identity, so it holds across
+   * the ES and CommonJS builds, every subpath, and any copy of this package a
+   * dependency brought along.
+   *
+   * Only for this class itself. A subclass of yours gets ordinary `instanceof`
+   * back, so `instanceof MySubclass` does not start matching every
+   * `DegenerateOutputError` it inherits from.
+   */
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    if (this !== DegenerateOutputError) return Function.prototype[Symbol.hasInstance].call(this, value);
+    return typeof value === 'object' && value !== null && (value as Record<symbol, unknown>)[BRAND] === true;
+  }
 
   constructor(verdict: Verdict) {
     super(`Degenerate LLM output: ${verdict.reasons.map((r) => r.code).join(', ')}`);
@@ -251,6 +280,13 @@ export class DegenerateOutputError extends Error {
     this.verdict = verdict;
   }
 }
+
+/*
+ * On the prototype, not the instance: nothing to enumerate, log or serialise,
+ * and absent from the declared type -- so the `.d.ts` and `.d.cts` copies stay
+ * structurally identical and an error typed by one is assignable to the other.
+ */
+Object.defineProperty(DegenerateOutputError.prototype, BRAND, { value: true });
 
 /**
  * Throwing wrapper, for dropping straight into an existing retry or fallback

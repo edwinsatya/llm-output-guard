@@ -88,12 +88,12 @@ from shared chunks, so on its own it reads about a third of the truth.
 
 | Entry | min+gzip |
 |---|---|
-| `llm-output-guard` | 6.8 KB |
-| `./openai` | 7.9 KB |
-| `./anthropic` | 7.6 KB |
-| `./google` | 7.7 KB |
-| `./ai-sdk` | 6.6 KB |
-| `./agent` | 2.7 KB |
+| `llm-output-guard` | 6.9 KB |
+| `./openai` | 8.0 KB |
+| `./anthropic` | 7.7 KB |
+| `./google` | 7.8 KB |
+| `./ai-sdk` | 6.7 KB |
+| `./agent` | 2.8 KB |
 
 An adapter subpath is *not* additive with the root: it bundles the detectors it
 needs, so importing both costs about what the larger one costs alone. `./agent`

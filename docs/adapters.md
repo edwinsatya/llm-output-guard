@@ -106,6 +106,20 @@ partial answer beats no answer, and only there.
 `'throw'` is the default, so the shortest correct wrap is the one with no
 `onDegenerate` at all.
 
+Catch it with `instanceof`, importing the class from the package root:
+
+```ts
+import { DegenerateOutputError } from 'llm-output-guard';
+
+const shouldFallBack = (error: unknown) => error instanceof DegenerateOutputError;
+```
+
+That holds whichever subpath threw and whether it was loaded by `import` or
+`require`, from 1.13 on. Before that, the CommonJS build gave each entry point
+its own copy of the class, so an error thrown by `llm-output-guard/openai` was
+not an instance of the one `require('llm-output-guard')` exports. If you are
+pinned to an older version, test `error.retryable === true` instead.
+
 
 The Responses API spells its stop reason `incomplete_details.reason` rather than
 `finish_reason`, and its length stop `max_output_tokens` rather than `length`.

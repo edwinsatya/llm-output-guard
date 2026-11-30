@@ -29,6 +29,15 @@
  * It needs no peer installed at all, which is the design paying off: every
  * adapter subpath is structurally typed against its SDK rather than importing
  * from it, so the types resolve and check with nothing beside them.
+ *
+ * ## And one runtime question, because the tarball is already installed
+ *
+ * Does every entry point, in both formats, throw an error that is
+ * `instanceof` every exported `DegenerateOutputError`? The CommonJS build
+ * bundles each entry whole, so each carries its own class -- and before 1.13 an
+ * adapter required from `llm-output-guard/openai` threw an error that was not an
+ * instance of `require('llm-output-guard').DegenerateOutputError`. Unit tests
+ * import `src/`, where there is one class, so only the packed build can show it.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
@@ -46,7 +55,14 @@ const root = fileURLToPath(new URL('..', import.meta.url));
  * subpaths are structurally typed -- that is exactly what is being asserted.
  */
 const PROBE_TS = `
-import { checkOutput, assertOutput, presets, type Verdict, type ReasonCode } from 'llm-output-guard';
+import {
+  checkOutput,
+  assertOutput,
+  presets,
+  DegenerateOutputError,
+  type Verdict,
+  type ReasonCode,
+} from 'llm-output-guard';
 import { withOutputGuard as guardOpenAI, toTurn as fromOpenAI } from 'llm-output-guard/openai';
 import { withOutputGuard as guardAnthropic, toTurn as fromAnthropic } from 'llm-output-guard/anthropic';
 import { withOutputGuard as guardGoogle, toTurn as fromGoogle } from 'llm-output-guard/google';
@@ -69,12 +85,18 @@ const guard = createAgentGuard({ ignoreTools: ['get_job_status'] });
 const size: number = guard.size;
 const score: number = agentLoopScore([turn]);
 
+// \`instanceof\` is by brand, through a static \`Symbol.hasInstance\`; it must
+// still narrow, or every retry predicate written against it stops compiling.
+const retryable = (error: unknown): boolean =>
+  error instanceof DegenerateOutputError && error.retryable && !error.verdict.ok;
+
 export const surface = {
   codes,
   text,
   runVerdict,
   size,
   score,
+  retryable,
   assertTrace,
   guardOpenAI,
   guardAnthropic,
@@ -82,6 +104,59 @@ export const surface = {
   outputGuard,
   mappers: [fromOpenAI, fromAnthropic, fromGoogle, fromAiSdk],
 };
+`;
+
+/**
+ * Every entry point's error, from both builds, against every exported class.
+ * Stub clients again: what is under test is the package, not an SDK.
+ */
+const PROBE_RUNTIME = `
+const LOOP = 'The answer is here. ' + 'I will check again. '.repeat(60);
+const answer = (create) => async () => create();
+const stubs = {
+  'llm-output-guard/openai': (m) => m.withOutputGuard({ chat: { completions: { create: answer(() => ({
+    choices: [{ index: 0, message: { role: 'assistant', content: LOOP }, finish_reason: 'stop' }],
+  })) } } }).chat.completions.create(),
+  'llm-output-guard/anthropic': (m) => m.withOutputGuard({ messages: { create: answer(() => ({
+    type: 'message', role: 'assistant', content: [{ type: 'text', text: LOOP }], stop_reason: 'end_turn',
+  })) } }).messages.create(),
+  'llm-output-guard/google': (m) => m.withOutputGuard({ models: { generateContent: answer(() => ({
+    candidates: [{ content: { role: 'model', parts: [{ text: LOOP }] }, finishReason: 'STOP' }],
+  })) } }).models.generateContent(),
+  'llm-output-guard/ai-sdk': (m) => m.outputGuard().wrapGenerate({
+    doGenerate: answer(() => ({ content: [{ type: 'text', text: LOOP }], finishReason: 'stop' })),
+  }),
+  'llm-output-guard/agent': (m) => m.assertTrace(Array.from({ length: 6 }, () => ({
+    text: 'Reading.', toolCalls: [{ name: 'read_file', arguments: { path: 'a' } }],
+  }))),
+  'llm-output-guard': (m) => m.assertOutput(LOOP),
+};
+
+(async () => {
+  const throwers = [];
+  const classes = [];
+  for (const [format, load] of [['cjs', async (id) => require(id)], ['esm', (id) => import(id)]]) {
+    for (const [id, call] of Object.entries(stubs)) {
+      const mod = await load(id);
+      const error = await Promise.resolve().then(() => call(mod)).then(() => null, (e) => e);
+      throwers.push([format + ' ' + id, error]);
+      if (mod.DegenerateOutputError) classes.push([format + ' ' + id, mod.DegenerateOutputError]);
+    }
+  }
+  let failures = 0;
+  for (const [from, error] of throwers) {
+    const misses = classes.filter(([, C]) => !(error instanceof C)).map(([name]) => name);
+    if (misses.length > 0) {
+      failures += 1;
+      console.log('  FAIL  ' + from + ' threw ' + (error ? error.name : 'nothing') +
+        ', not instanceof ' + misses.join(', '));
+    }
+  }
+  if (failures === 0) {
+    console.log('  OK    ' + throwers.length + ' errors, each instanceof all ' + classes.length + ' exported classes');
+  }
+  process.exit(failures === 0 ? 0 : 1);
+})();
 `;
 
 /**
@@ -181,16 +256,27 @@ try {
     console.log('');
   }
 
+  console.log('### runtime: one DegenerateOutputError across both builds');
+  const probeDir = join(workspace, MATRIX[0].typescript.replace(/[^a-z0-9]/gi, '-'));
+  writeFileSync(join(probeDir, 'identity.cjs'), PROBE_RUNTIME);
+  try {
+    console.log(run('node', ['identity.cjs'], probeDir).trimEnd());
+  } catch (error) {
+    failures += 1;
+    console.log(`${error.stdout ?? ''}${error.stderr ?? ''}`.trimEnd());
+  }
+  console.log('');
 } finally {
   rmSync(workspace, { recursive: true, force: true });
 }
 
 if (failures > 0) {
   console.error(
-    `\n${failures} resolution mode(s) cannot see this package's types. A subpath ` +
-      'that resolves under bundler and not under node needs a `typesVersions` ' +
-      'entry beside its `exports` entry.\n',
+    `\n${failures} check(s) failed. A resolution mode that cannot see the types ` +
+      'needs a `typesVersions` entry beside its `exports` entry; an `instanceof` ' +
+      'failure means a build is carrying a DegenerateOutputError the others ' +
+      'do not recognise.\n',
   );
   process.exit(1);
 }
-console.log('every entry point resolves under every supported mode.\n');
+console.log('every entry point resolves under every supported mode, as one package.\n');
