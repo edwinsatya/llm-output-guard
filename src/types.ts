@@ -65,6 +65,12 @@ export interface Verdict {
   json?: unknown;
 }
 
+/**
+ * What `checkOutput` measures and where it draws the line.
+ *
+ * A key set to `undefined` is the same as a key left out: it gets the default.
+ * Thresholds that accept `null` are disabled by `null`, and only by `null`.
+ */
 export interface CheckOptions {
   /** Minimum acceptable length in characters. Set 0 to disable. Default 1. */
   minLength?: number;

@@ -9,6 +9,7 @@ import { scriptMismatchScore } from './detectors/script.js';
 import { promptEchoDetail } from './detectors/prompt-echo.js';
 import { excerpt } from './internal/tokenize.js';
 import { redundancySpans } from './internal/json-scope.js';
+import { definedOnly } from './internal/defined-only.js';
 
 const DEFAULTS: Required<
   Pick<CheckOptions,
@@ -50,7 +51,9 @@ export function checkOutput(
   text: string | null | undefined,
   options: CheckOptions = {},
 ): Verdict {
-  const opts = { ...DEFAULTS, ...options };
+  // An option set to `undefined` keeps its default rather than erasing it --
+  // see `internal/defined-only.ts` for the detectors that used to switch off.
+  const opts = { ...DEFAULTS, ...definedOnly(options) };
   const reasons: Reason[] = [];
   const scores: Partial<Record<ReasonCode, number>> = {};
   const modes: Partial<Record<ReasonCode, TokenMode>> = {};
